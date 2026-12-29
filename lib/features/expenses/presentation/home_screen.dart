@@ -1,121 +1,134 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'empty_state.dart';
-import 'summary_card.dart';
-
-import '../domain/category.dart';
 import '../domain/expense.dart';
-import 'expense_tile.dart';
+import 'empty_state.dart';
 import 'expense_form_page.dart';
+import 'expense_providers.dart';
+import 'expense_tile.dart';
+import 'summary_card.dart';
+import 'filter_providers.dart';
 
-class HomeScreen extends StatefulWidget {
+class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
-  @override
-  State<HomeScreen> createState() => _HomeScreenState();
-}
-
-class _HomeScreenState extends State<HomeScreen> {
-  final List<Expense> _expenses = [
-    Expense(
-      id: '1',
-      title: 'Pizza',
-      amountPaise: 25000,
-      date: DateTime(2026, 12, 16),
-      category: Category.food,
-    ),
-    Expense(
-      id: '2',
-      title: 'Bus pass',
-      amountPaise: 80000,
-      date: DateTime(2026, 12, 15),
-      category: Category.travel,
-    ),
-    Expense(
-      id: '3',
-      title: 'Electricity',
-      amountPaise: 190000,
-      date: DateTime(2026, 12, 12),
-      category: Category.bills,
-    ),
-    Expense(
-      id: '4',
-      title: 'Shoes',
-      amountPaise: 220000,
-      date: DateTime(2026, 11, 28),
-      category: Category.shopping,
-    ),
-    Expense(
-      id: '5',
-      title: 'Medicine',
-      amountPaise: 34050,
-      date: DateTime(2026, 11, 20),
-      category: Category.health,
-    ),
-    Expense(
-      id: '6',
-      title: 'A very very long title that should never break the layout',
-      amountPaise: 999999900,
-      date: DateTime(2026, 12, 17),
-      category: Category.other,
-    ),
-  ];
-  Future<void> _editExpense(Expense expense) async {
-    final result = await Navigator.push<Expense>(
-      context,
-      MaterialPageRoute(builder: (_) => ExpenseFormPage(expense: expense)),
-    );
-    if (result == null || !mounted) return;
-    setState(() {
-      final i = _expenses.indexWhere((e) => e.id == result.id);
-      if (i != -1) _expenses[i] = result;
-    });
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('Expense updated')));
-  }
-
-  Future<void> _addExpense() async {
+  Future<void> _addExpense(BuildContext context, WidgetRef ref) async {
     final result = await Navigator.push<Expense>(
       context,
       MaterialPageRoute(builder: (_) => const ExpenseFormPage()),
     );
-    if (result == null || !mounted) return;
-    setState(() => _expenses.add(result));
+    if (result == null || !context.mounted) return;
+    ref.read(expensesProvider.notifier).add(result);
     ScaffoldMessenger.of(context)
         .showSnackBar(const SnackBar(content: Text('Expense saved')));
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final now = DateTime.now();
-    final sorted = [..._expenses]..sort((a, b) => b.date.compareTo(a.date));
-    final thisMonth = _expenses.where(
-      (e) => e.date.year == now.year && e.date.month == now.month,
+  Future<void> _editExpense(
+    BuildContext context,
+    WidgetRef ref,
+    Expense expense,
+  ) async {
+    final result = await Navigator.push<Expense>(
+      context,
+      MaterialPageRoute(builder: (_) => ExpenseFormPage(expense: expense)),
     );
-    final total = thisMonth.fold(0, (sum, e) => sum + e.amountPaise);
+    if (result == null || !context.mounted) return;
+    ref.read(expensesProvider.notifier).updateExpense(result);
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Expense updated')));
+  }
+
+  void _deleteExpense(BuildContext context, WidgetRef ref, Expense expense) {
+    ref.read(expensesProvider.notifier).delete(expense.id);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('Expense deleted'),
+          persist: false,
+          duration: const Duration(seconds: 3),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () => ref.read(expensesProvider.notifier).add(expense),
+          ),
+        ),
+      );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final expensesAsync = ref.watch(expensesProvider);
+    final visible = ref.watch(filteredExpensesProvider);
+    final count = ref.watch(thisMonthExpensesProvider.select((l) => l.length));
+    final total = ref.watch(thisMonthTotalProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Expenses')),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _addExpense,
-        child: const Icon(Icons.add),
-      ),
       body: Column(
         children: [
-          SummaryCard(month: now, totalPaise: total, count: thisMonth.length),
+          SummaryCard(month: DateTime.now(), totalPaise: total, count: count),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: TextField(
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                hintText: 'Search',
+              ),
+              onChanged: (v) => ref.read(searchQueryProvider.notifier).set(v),
+            ),
+          ),
           Expanded(
-            child: sorted.isEmpty
-                ? const EmptyState()
-                : ListView.builder(
-                    itemCount: sorted.length,
-                    itemBuilder: (context, index) => ExpenseTile(
-                      key: ValueKey(sorted[index].id),
-                      expense: sorted[index],
-                      onTap: () => _editExpense(sorted[index]),
+            child: expensesAsync.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (error, _) => Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text('Something went wrong'),
+                    const SizedBox(height: 8),
+                    FilledButton(
+                      onPressed: () => ref.invalidate(expensesProvider),
+                      child: const Text('Retry'),
                     ),
-                  ),
+                  ],
+                ),
+              ),
+              data: (all) => all.isEmpty
+                  ? const EmptyState()
+                  : visible.isEmpty
+                  ? const Center(child: Text('No matching expenses'))
+                  : ListView.builder(
+                      itemCount: visible.length,
+                      itemBuilder: (context, index) {
+                        final expense = visible[index];
+                        return Dismissible(
+                          key: ValueKey(expense.id),
+                          direction: DismissDirection.endToStart,
+                          background: Container(
+                            color: Colors.red,
+                            alignment: Alignment.centerRight,
+                            padding: const EdgeInsets.only(right: 16),
+                            child: const Icon(
+                              Icons.delete,
+                              color: Colors.white,
+                            ),
+                          ),
+                          onDismissed: (_) =>
+                              _deleteExpense(context, ref, expense),
+                          child: ExpenseTile(
+                            expense: expense,
+                            onTap: () => _editExpense(context, ref, expense),
+                          ),
+                        );
+                      },
+                    ),
+            ),
           ),
         ],
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => _addExpense(context, ref),
+        child: const Icon(Icons.add),
       ),
     );
   }
