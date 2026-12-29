@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../domain/expense.dart';
+import '../../stats/stats_screen.dart';
 import 'empty_state.dart';
 import 'expense_form_page.dart';
 import 'expense_providers.dart';
@@ -63,7 +64,19 @@ class HomeScreen extends ConsumerWidget {
     final total = ref.watch(thisMonthTotalProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Expenses')),
+      appBar: AppBar(
+        title: const Text('Expenses'),
+        actions: [
+          IconButton(
+            tooltip: 'Statistics',
+            icon: const Icon(Icons.bar_chart),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const StatsScreen()),
+            ),
+          ),
+        ],
+      ),
       body: Column(
         children: [
           SummaryCard(month: DateTime.now(), totalPaise: total, count: count),
